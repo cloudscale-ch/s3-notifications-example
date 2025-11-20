@@ -1,0 +1,96 @@
+#!/usr/bin/env -S uv --quiet run --script
+#
+# /// script
+# requires-python = ">=3.13"
+# dependencies = [
+#   "boto3",
+#   "typer",
+# ]
+# ///
+#
+# mypy: allow-redefinition
+""" Minimal example of creating a notification topic on a cloudscale.ch
+objects endpoint.
+
+"""
+import boto3
+
+from botocore.client import ClientError
+from typer import Option
+from typer import Typer
+from typing import Annotated
+
+cli = Typer(help=__doc__, add_completion=False)
+
+
+@cli.command()
+def run(
+    endpoint: Annotated[str, Option(envvar="S3_ENDPOINT")],
+    access_key: Annotated[str, Option(envvar="S3_ACCESS_KEY")],
+    secret_key: Annotated[str, Option(envvar="S3_SECRET_KEY")],
+    bucket: Annotated[str, Option(envvar="S3_BUCKET")],
+    push_endpoint: Annotated[str, Option()],
+    topic: Annotated[str, Option()] = "example-topic",
+    topic_id: Annotated[str, Option()] = "example-topic-id",
+) -> None:
+
+    # Ensure the bucket exists
+    s3 = boto3.client(
+        service_name='s3',
+        endpoint_url=f'https://{endpoint}',
+        region_name='default',
+        aws_access_key_id=access_key,
+        aws_secret_access_key=secret_key,
+    )
+
+    s3.create_bucket(Bucket=bucket)
+
+    # Ensure the topic exists
+    sns = boto3.client(
+        service_name='sns',
+        endpoint_url=f'https://{endpoint}',
+        region_name='default',
+        aws_access_key_id=access_key,
+        aws_secret_access_key=secret_key,
+    )
+
+    # This call works even if the topic already exists
+    arn = sns.create_topic(Name=topic, Attributes={
+        "push-endpoint": push_endpoint,
+    })['TopicArn']
+
+    # Configure the bucket
+    s3.put_bucket_notification_configuration(
+        Bucket=bucket,
+        NotificationConfiguration={
+            "TopicConfigurations": [
+                {
+                    "Id": topic_id,
+                    "TopicArn": arn,
+                    "Events": ["s3:ObjectCreated:*", "s3:ObjectRemoved:*"]
+                }
+            ]
+        }
+    )
+
+    # Create / remove some object
+    s3.put_object(
+        Bucket=bucket,
+        Key='foo',
+        Body=b'bar',
+    )
+
+    s3.delete_object(
+        Bucket=bucket,
+        Key='foo',
+    )
+
+    # Delete the bucket
+    s3.delete_bucket(Bucket=bucket)
+
+    # Delete the topic
+    sns.delete_topic(TopicArn=arn)
+
+
+if __name__ == '__main__':
+    cli()
